@@ -68,9 +68,10 @@ make clean    # temizle
 
 ## Hesap Makinesi Arayüzü (GTK3)
 
-Kullanıcı bir işlem seçip sayıları girer. **Hesapla**'ya her basışta Parent yeni bir
-pipe + child oluşturur; sonuç pipe'tan gelince tabloya yazılır, child'ın sonlanma
-durumu (exit kodu / sinyal) da aynı satırda gösterilir. Arayüz hesaplama sırasında donmaz,
+Soldaki listeden bir veya daha fazla işlem seçilir (her satırda seçim kutusu, a, b ve
+"Çökert" kutusu var). **Seçilenleri paralel çalıştır**'a basınca Parent seçilen her işlem
+için ayrı bir pipe + child oluşturur; sonuç pipe'tan gelince sağdaki tabloya yazılır, child'ın
+sonlanma durumu (exit kodu / sinyal) da aynı satırda gösterilir. Arayüz hesaplama sırasında donmaz,
 birden fazla child aynı anda çalışabilir.
 
 ```bash
@@ -81,9 +82,10 @@ make gui-run    # arayüzü aç
 
 | Özellik | Ne gösterir |
 |---------|-------------|
-| Hesapla | Seçilen işlem için yeni bir child |
-| Tüm işlemleri paralel çalıştır | 10 işlem için aynı anda 10 child |
-| Çökme testi kutusu | Child SIGSEGV ile çöker → "Sinyal 11" |
+| İşlem seçim kutuları | Hangi işlemlerin çalışacağını seçer (bir sayıyı değiştirmek o işlemi de seçer) |
+| Tümünü seç / Seçimi kaldır | 10 işlemi birden seçer / seçimi temizler |
+| Seçilenleri paralel çalıştır | Seçilen her işlem için aynı anda bir child |
+| Çökert kutusu | Sadece o satırın child'ı SIGSEGV ile çöker → "Sinyal 11"; diğerleri etkilenmez |
 | Sıfıra bölme / aralık dışı girdi | Child `exit(1)` ile çıkar → "hatalı" |
 | Seçili child'ı durdur | Uzun süren işleme (örn. Pi, 3000000000 terim) SIGTERM gönderir |
 | Parent olay günlüğü | fork, pipe okuma ve waitpid olaylarını sırayla listeler |

@@ -2,8 +2,9 @@
  * calc_gui.c
  * Fork Hesap Makinesi - GTK3 arayuzu (Parent Process)
  *
- * Kullanici bir islem secip sayilari girer ve "Hesapla"ya basar.
- * Parent her istek icin pipe + fork ile yeni bir Child Process olusturur.
+ * Kullanici soldaki listeden bir veya daha fazla islem secer, sayilari girer
+ * ve "Seçilenleri paralel çalıştır"a basar. Parent secilen her islem icin
+ * pipe + fork ile ayri bir Child Process olusturur; hepsi ayni anda calisir.
  * - Sonuc, pipe hazir oldugunda (g_unix_fd_add) okunur.
  * - Sonlanma durumu, child bittiginde (g_child_watch_add -> waitpid) alinir.
  * Arayuz hesaplama sirasinda donmaz; birden fazla child ayni anda calisabilir.
@@ -57,13 +58,17 @@ typedef struct {
 } Job;
 
 /* ---- Uygulama durumu ------------------------------------------------- */
+/* Sol paneldeki islem listesinin her satiri */
+typedef struct {
+    GtkWidget *select;      /* Bu islem calistirilsin mi?      */
+    GtkWidget *entry_a;
+    GtkWidget *entry_b;     /* Ikinci sayi gerekmiyorsa pasif  */
+    GtkWidget *crash;       /* Bu child SIGSEGV ile coksun mu? */
+} OpRow;
+
 static struct {
     GtkWidget    *window;
-    GtkWidget    *combo;
-    GtkWidget    *entry_a;
-    GtkWidget    *entry_b;
-    GtkWidget    *label_b;
-    GtkWidget    *crash_check;
+    OpRow         rows[OP_COUNT];
     GtkWidget    *error_label;
     GtkWidget    *summary_label;
     GtkWidget    *tree;
@@ -113,9 +118,18 @@ static void update_summary(void)
     g_free(text);
 }
 
-static void show_error(const char *msg)
+static void show_error(const char *fmt, ...)
 {
-    gtk_label_set_text(GTK_LABEL(app.error_label), msg ? msg : "");
+    if (!fmt) {
+        gtk_label_set_text(GTK_LABEL(app.error_label), "");
+        return;
+    }
+    va_list ap;
+    va_start(ap, fmt);
+    char *msg = g_strdup_vprintf(fmt, ap);
+    va_end(ap);
+    gtk_label_set_text(GTK_LABEL(app.error_label), msg);
+    g_free(msg);
 }
 
 /* Job'un tablodaki satirini bulur (satir silinmisse FALSE). */
@@ -304,54 +318,88 @@ static void start_job(int op, double a, double b, CrashMode crash)
 /*  Buton / girdi olaylari                                               */
 /* ===================================================================== */
 
-static void on_op_changed(GtkComboBox *combo, gpointer data)
+static gboolean is_checked(GtkWidget *w)
 {
-    (void)data;
-    int op = gtk_combo_box_get_active(combo);
-    gboolean needs_b = (op >= 0 && op < OP_COUNT) ? CALC_OPS[op].needs_b : FALSE;
-    gtk_widget_set_sensitive(app.entry_b, needs_b);
-    gtk_widget_set_sensitive(app.label_b, needs_b);
-    show_error(NULL);
+    return gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w));
 }
 
-static void on_calculate(GtkWidget *w, gpointer data)
+/* Isaretli tum islemler icin ayni anda birer child olusturur */
+static void on_run_selected(GtkWidget *w, gpointer data)
 {
     (void)w;
     (void)data;
 
-    int op = gtk_combo_box_get_active(GTK_COMBO_BOX(app.combo));
-    if (op < 0 || op >= OP_COUNT) {
-        show_error("Lütfen bir işlem seçin.");
-        return;
+    int    ops[OP_COUNT];
+    double av[OP_COUNT], bv[OP_COUNT];
+    int    n = 0;
+
+    /* Once tum girdileri kontrol et: biri hataliysa hicbiri baslamaz */
+    for (int op = 0; op < OP_COUNT; op++) {
+        OpRow *r = &app.rows[op];
+        if (!is_checked(r->select))
+            continue;
+
+        double a = 0, b = 0;
+        if (!parse_number(gtk_entry_get_text(GTK_ENTRY(r->entry_a)), &a)) {
+            show_error("%s: a geçerli bir sayı değil.", CALC_OPS[op].name);
+            gtk_widget_grab_focus(r->entry_a);
+            return;
+        }
+        if (CALC_OPS[op].needs_b &&
+            !parse_number(gtk_entry_get_text(GTK_ENTRY(r->entry_b)), &b)) {
+            show_error("%s: b geçerli bir sayı değil.", CALC_OPS[op].name);
+            gtk_widget_grab_focus(r->entry_b);
+            return;
+        }
+        ops[n] = op;
+        av[n]  = a;
+        bv[n]  = b;
+        n++;
     }
 
-    double a = 0, b = 0;
-    if (!parse_number(gtk_entry_get_text(GTK_ENTRY(app.entry_a)), &a)) {
-        show_error("a geçerli bir sayı değil.");
-        gtk_widget_grab_focus(app.entry_a);
-        return;
-    }
-    if (CALC_OPS[op].needs_b &&
-        !parse_number(gtk_entry_get_text(GTK_ENTRY(app.entry_b)), &b)) {
-        show_error("b geçerli bir sayı değil.");
-        gtk_widget_grab_focus(app.entry_b);
+    if (n == 0) {
+        show_error("Önce soldan en az bir işlem seçin.");
         return;
     }
     show_error(NULL);
 
-    gboolean crash = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app.crash_check));
-    start_job(op, a, b, crash ? CRASH_SEGV : CRASH_NONE);
+    log_msg("[Parent] ---- %d işlem paralel başlatılıyor (%d child) ----", n, n);
+    for (int i = 0; i < n; i++) {
+        CrashMode crash = is_checked(app.rows[ops[i]].crash) ? CRASH_SEGV : CRASH_NONE;
+        start_job(ops[i], av[i], bv[i], crash);
+    }
 }
 
-/* Her islem icin ayni anda bir child: en az 4 child'in paralel calismasi */
-static void on_run_all(GtkWidget *w, gpointer data)
+static void set_all_selected(gboolean on)
 {
-    (void)w;
-    (void)data;
-    show_error(NULL);
-    log_msg("[Parent] ---- Tüm işlemler paralel başlatılıyor (%d child) ----", OP_COUNT);
     for (int op = 0; op < OP_COUNT; op++)
-        start_job(op, CALC_OPS[op].demo_a, CALC_OPS[op].demo_b, CRASH_NONE);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.rows[op].select), on);
+    show_error(NULL);
+}
+
+static void on_select_all(GtkWidget *w, gpointer data)
+{
+    (void)w;
+    (void)data;
+    set_all_selected(TRUE);
+}
+
+static void on_select_none(GtkWidget *w, gpointer data)
+{
+    (void)w;
+    (void)data;
+    set_all_selected(FALSE);
+    for (int op = 0; op < OP_COUNT; op++)
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.rows[op].crash), FALSE);
+}
+
+/* Bir satirin sayisi degisince ya da "Çökert" isaretlenince o islemi de sec */
+static void on_row_edited(GtkWidget *w, gpointer data)
+{
+    int op = GPOINTER_TO_INT(data);
+    if (GTK_IS_TOGGLE_BUTTON(w) && !is_checked(w))
+        return;     /* Çökert kaldirildi: secime dokunma */
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.rows[op].select), TRUE);
 }
 
 /* Secili satirdaki child hala calisiyorsa SIGTERM gonder */
@@ -443,89 +491,103 @@ static GtkWidget *make_button(const char *label, const char *style, GCallback cb
     return b;
 }
 
-static void build_ui(void)
+static GtkWidget *bold_label(const char *text)
 {
-    app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(app.window), "Fork Hesap Makinesi");
-    gtk_window_set_default_size(GTK_WINDOW(app.window), 1000, 680);
-    g_signal_connect(app.window, "destroy", G_CALLBACK(on_destroy), NULL);
+    GtkWidget *l = gtk_label_new(NULL);
+    char *m = g_markup_printf_escaped("<b>%s</b>", text);
+    gtk_label_set_markup(GTK_LABEL(l), m);
+    g_free(m);
+    gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+    return l;
+}
 
-    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-    gtk_container_set_border_width(GTK_CONTAINER(root), 14);
-    gtk_container_add(GTK_CONTAINER(app.window), root);
+/* Sol panel: islem listesi (secim kutusu, a, b, Çökert) + butonlar */
+static GtkWidget *build_ops_panel(void)
+{
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 
-    /* Baslik */
-    GtkWidget *title = gtk_label_new(NULL);
-    gtk_label_set_markup(GTK_LABEL(title),
-        "<span size='x-large' weight='bold'>Fork Hesap Makinesi</span>\n"
-        "<span foreground='#57606a'>Her işlem ayrı bir child process'te "
-        "çalışır, sonuç pipe ile parent'a gelir.</span>");
-    gtk_label_set_xalign(GTK_LABEL(title), 0.0f);
-    gtk_box_pack_start(GTK_BOX(root), title, FALSE, FALSE, 0);
-
-    /* Form */
     GtkWidget *grid = gtk_grid_new();
-    gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
-    gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
-    gtk_box_pack_start(GTK_BOX(root), grid, FALSE, FALSE, 0);
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
 
-    GtkWidget *lbl_op = gtk_label_new("İşlem:");
-    gtk_label_set_xalign(GTK_LABEL(lbl_op), 1.0f);
-    app.combo = gtk_combo_box_text_new();
-    for (int op = 0; op < OP_COUNT; op++)
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.combo), CALC_OPS[op].name);
-    gtk_widget_set_hexpand(app.combo, TRUE);
+    gtk_grid_attach(GTK_GRID(grid), bold_label("İşlem"),  0, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), bold_label("a"),      1, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), bold_label("b"),      2, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), bold_label("Çökert"), 3, 0, 1, 1);
 
-    GtkWidget *lbl_a = gtk_label_new("a:");
-    gtk_label_set_xalign(GTK_LABEL(lbl_a), 1.0f);
-    app.entry_a = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(app.entry_a), "birinci sayı");
-    gtk_widget_set_hexpand(app.entry_a, TRUE);
+    for (int op = 0; op < OP_COUNT; op++) {
+        OpRow *r = &app.rows[op];
+        int row = op + 1;
 
-    app.label_b = gtk_label_new("b:");
-    gtk_label_set_xalign(GTK_LABEL(app.label_b), 1.0f);
-    app.entry_b = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(app.entry_b), "ikinci sayı");
-    gtk_widget_set_hexpand(app.entry_b, TRUE);
+        r->select = gtk_check_button_new_with_label(CALC_OPS[op].name);
+        gtk_widget_set_hexpand(r->select, TRUE);
 
-    app.crash_check = gtk_check_button_new_with_label(
-        "Çökme testi: child SIGSEGV ile çöksün (sonlanma takibini göstermek için)");
+        char *a = g_strdup_printf("%.10g", CALC_OPS[op].demo_a);
+        r->entry_a = gtk_entry_new();
+        gtk_entry_set_width_chars(GTK_ENTRY(r->entry_a), 10);
+        gtk_entry_set_text(GTK_ENTRY(r->entry_a), a);
+        g_free(a);
 
-    gtk_grid_attach(GTK_GRID(grid), lbl_op,         0, 0, 1, 1);
-    gtk_grid_attach(GTK_GRID(grid), app.combo,      1, 0, 3, 1);
-    gtk_grid_attach(GTK_GRID(grid), lbl_a,          0, 1, 1, 1);
-    gtk_grid_attach(GTK_GRID(grid), app.entry_a,    1, 1, 1, 1);
-    gtk_grid_attach(GTK_GRID(grid), app.label_b,    2, 1, 1, 1);
-    gtk_grid_attach(GTK_GRID(grid), app.entry_b,    3, 1, 1, 1);
-    gtk_grid_attach(GTK_GRID(grid), app.crash_check,1, 2, 3, 1);
+        r->entry_b = gtk_entry_new();
+        gtk_entry_set_width_chars(GTK_ENTRY(r->entry_b), 6);
+        if (CALC_OPS[op].needs_b) {
+            char *b = g_strdup_printf("%.10g", CALC_OPS[op].demo_b);
+            gtk_entry_set_text(GTK_ENTRY(r->entry_b), b);
+            g_free(b);
+        } else {
+            gtk_entry_set_placeholder_text(GTK_ENTRY(r->entry_b), "—");
+            gtk_widget_set_sensitive(r->entry_b, FALSE);
+        }
 
-    g_signal_connect(app.combo,   "changed",  G_CALLBACK(on_op_changed), NULL);
-    g_signal_connect(app.entry_a, "activate", G_CALLBACK(on_calculate),  NULL);
-    g_signal_connect(app.entry_b, "activate", G_CALLBACK(on_calculate),  NULL);
+        r->crash = gtk_check_button_new();
+        gtk_widget_set_halign(r->crash, GTK_ALIGN_CENTER);
+        gtk_widget_set_tooltip_text(r->crash,
+            "Bu işlemin child'ı sonucu göndermeden SIGSEGV ile çöker");
 
-    /* Butonlar */
-    GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_box_pack_start(GTK_BOX(buttons),
-        make_button("Hesapla", "suggested-action", G_CALLBACK(on_calculate)),
+        gtk_grid_attach(GTK_GRID(grid), r->select,  0, row, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), r->entry_a, 1, row, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), r->entry_b, 2, row, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), r->crash,   3, row, 1, 1);
+
+        /* Metin varsayilan degerlerle dolduktan sonra baglanir */
+        gpointer id = GINT_TO_POINTER(op);
+        g_signal_connect(r->entry_a, "changed",  G_CALLBACK(on_row_edited),   id);
+        g_signal_connect(r->entry_b, "changed",  G_CALLBACK(on_row_edited),   id);
+        g_signal_connect(r->crash,   "toggled",  G_CALLBACK(on_row_edited),   id);
+        g_signal_connect(r->entry_a, "activate", G_CALLBACK(on_run_selected), NULL);
+        g_signal_connect(r->entry_b, "activate", G_CALLBACK(on_run_selected), NULL);
+    }
+    gtk_box_pack_start(GTK_BOX(box), grid, FALSE, FALSE, 0);
+
+    GtkWidget *sel_buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_pack_start(GTK_BOX(sel_buttons),
+        make_button("Tümünü seç", NULL, G_CALLBACK(on_select_all)), TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(sel_buttons),
+        make_button("Seçimi kaldır", NULL, G_CALLBACK(on_select_none)), TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), sel_buttons, FALSE, FALSE, 0);
+
+    gtk_box_pack_start(GTK_BOX(box),
+        make_button("Seçilenleri paralel çalıştır", "suggested-action",
+                    G_CALLBACK(on_run_selected)),
         FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(buttons),
-        make_button("Tüm işlemleri paralel çalıştır", NULL, G_CALLBACK(on_run_all)),
-        FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(buttons),
-        make_button("Seçili child'ı durdur (SIGTERM)", "destructive-action",
-                    G_CALLBACK(on_kill_selected)),
-        FALSE, FALSE, 0);
-    gtk_box_pack_end(GTK_BOX(buttons),
-        make_button("Bitenleri temizle", NULL, G_CALLBACK(on_clear)),
-        FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(root), buttons, FALSE, FALSE, 0);
 
     app.error_label = gtk_label_new("");
     gtk_label_set_xalign(GTK_LABEL(app.error_label), 0.0f);
+    gtk_label_set_line_wrap(GTK_LABEL(app.error_label), TRUE);
     gtk_style_context_add_class(gtk_widget_get_style_context(app.error_label), "error");
-    gtk_box_pack_start(GTK_BOX(root), app.error_label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), app.error_label, FALSE, FALSE, 0);
 
-    /* Sonuc tablosu */
+    GtkWidget *frame = gtk_frame_new("İşlemler");
+    gtk_container_set_border_width(GTK_CONTAINER(box), 10);
+    gtk_container_add(GTK_CONTAINER(frame), box);
+    return frame;
+}
+
+/* Sag panel: sonuc tablosu + child kontrolu + ozet + olay gunlugu */
+static GtkWidget *build_results_panel(void)
+{
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+
     app.store = gtk_list_store_new(N_COLS,
                                    G_TYPE_INT,      /* COL_ID     */
                                    G_TYPE_INT,      /* COL_PID    */
@@ -551,13 +613,22 @@ static void build_ui(void)
                                    GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(scroll), GTK_SHADOW_IN);
     gtk_container_add(GTK_CONTAINER(scroll), app.tree);
-    gtk_box_pack_start(GTK_BOX(root), scroll, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), scroll, TRUE, TRUE, 0);
+
+    GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_pack_start(GTK_BOX(buttons),
+        make_button("Seçili child'ı durdur (SIGTERM)", "destructive-action",
+                    G_CALLBACK(on_kill_selected)),
+        FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(buttons),
+        make_button("Bitenleri temizle", NULL, G_CALLBACK(on_clear)),
+        FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), buttons, FALSE, FALSE, 0);
 
     app.summary_label = gtk_label_new("");
     gtk_label_set_xalign(GTK_LABEL(app.summary_label), 0.0f);
-    gtk_box_pack_start(GTK_BOX(root), app.summary_label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), app.summary_label, FALSE, FALSE, 0);
 
-    /* Parent olay gunlugu */
     GtkWidget *frame = gtk_frame_new("Parent olay günlüğü");
     app.log_view = gtk_text_view_new();
     gtk_text_view_set_editable(GTK_TEXT_VIEW(app.log_view), FALSE);
@@ -565,12 +636,40 @@ static void build_ui(void)
     gtk_text_view_set_monospace(GTK_TEXT_VIEW(app.log_view), TRUE);
     gtk_text_view_set_left_margin(GTK_TEXT_VIEW(app.log_view), 6);
     GtkWidget *log_scroll = gtk_scrolled_window_new(NULL, NULL);
-    gtk_widget_set_size_request(log_scroll, -1, 160);
+    gtk_widget_set_size_request(log_scroll, -1, 180);
     gtk_container_add(GTK_CONTAINER(log_scroll), app.log_view);
     gtk_container_add(GTK_CONTAINER(frame), log_scroll);
-    gtk_box_pack_start(GTK_BOX(root), frame, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), frame, FALSE, FALSE, 0);
 
-    gtk_combo_box_set_active(GTK_COMBO_BOX(app.combo), OP_ADD);
+    return box;
+}
+
+static void build_ui(void)
+{
+    app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    gtk_window_set_title(GTK_WINDOW(app.window), "Fork Hesap Makinesi");
+    gtk_window_set_default_size(GTK_WINDOW(app.window), 1300, 760);
+    g_signal_connect(app.window, "destroy", G_CALLBACK(on_destroy), NULL);
+
+    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_container_set_border_width(GTK_CONTAINER(root), 14);
+    gtk_container_add(GTK_CONTAINER(app.window), root);
+
+    /* Baslik */
+    GtkWidget *title = gtk_label_new(NULL);
+    gtk_label_set_markup(GTK_LABEL(title),
+        "<span size='x-large' weight='bold'>Fork Hesap Makinesi</span>\n"
+        "<span foreground='#57606a'>Soldan işlemleri seçin: her seçilen işlem "
+        "ayrı bir child process'te paralel çalışır, sonuç pipe ile parent'a gelir.</span>");
+    gtk_label_set_xalign(GTK_LABEL(title), 0.0f);
+    gtk_box_pack_start(GTK_BOX(root), title, FALSE, FALSE, 0);
+
+    /* Solda islemler, sagda sonuclar */
+    GtkWidget *paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+    gtk_paned_pack1(GTK_PANED(paned), build_ops_panel(),     FALSE, FALSE);
+    gtk_paned_pack2(GTK_PANED(paned), build_results_panel(), TRUE,  FALSE);
+    gtk_box_pack_start(GTK_BOX(root), paned, TRUE, TRUE, 0);
+
     update_summary();
     gtk_widget_show_all(app.window);
 }
@@ -580,7 +679,7 @@ int main(int argc, char *argv[])
     gtk_init(&argc, &argv);
     app.jobs = g_ptr_array_new();
     build_ui();
-    log_msg("[Parent] PID %d hazır. Bir işlem seçip Hesapla'ya basın.", (int)getpid());
+    log_msg("[Parent] PID %d hazır. İşlemleri seçip \"Seçilenleri paralel çalıştır\"a basın.", (int)getpid());
     gtk_main();
     return 0;
 }
