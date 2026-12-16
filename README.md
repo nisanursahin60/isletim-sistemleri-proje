@@ -57,3 +57,35 @@ make clean    # temizle
 3. Parent yazma uçlarını kapatır, her pipe'tan `read()` ile sonucu okur.
 4. Parent `waitpid()` ile tüm child'ları toplar; `WIFEXITED / WEXITSTATUS / WIFSIGNALED / WTERMSIG` ile sonlanma durumunu kaydeder.
 5. Rapor: görev, PID, sonuç, süre, sonlanma sırası ve durumu + özet.
+
+## Hesap Makinesi Arayüzü (GTK3)
+
+Kullanıcı bir işlem seçip sayıları girer. **Hesapla**'ya her basışta Parent yeni bir
+pipe + child oluşturur; sonuç pipe'tan gelince tabloya yazılır, child'ın sonlanma
+durumu (exit kodu / sinyal) da aynı satırda gösterilir. Arayüz hesaplama sırasında donmaz,
+birden fazla child aynı anda çalışabilir.
+
+```bash
+sudo apt install libgtk-3-dev pkg-config   # ilk sefer
+make gui-test   # arayüzsüz çekirdek testi
+make gui-run    # arayüzü aç
+```
+
+| Özellik | Ne gösterir |
+|---------|-------------|
+| Hesapla | Seçilen işlem için yeni bir child |
+| Tüm işlemleri paralel çalıştır | 10 işlem için aynı anda 10 child |
+| Çökme testi kutusu | Child SIGSEGV ile çöker → "Sinyal 11" |
+| Sıfıra bölme / aralık dışı girdi | Child `exit(1)` ile çıkar → "hatalı" |
+| Seçili child'ı durdur | Uzun süren işleme (örn. Pi, 3000000000 terim) SIGTERM gönderir |
+| Parent olay günlüğü | fork, pipe okuma ve waitpid olaylarını sırayla listeler |
+
+```
+gui/
+├── include/calc_ops.h      # İşlem listesi + CalcResult (pipe mesajı)
+├── include/calc_worker.h   # fork / pipe arayüzü
+├── src/calc_ops.c          # Hesaplamalar (child içinde çalışır)
+├── src/calc_worker.c       # Child oluşturma, sonucu pipe'a yazma/okuma
+├── src/calc_gui.c          # GTK arayüzü (Parent)
+└── test/calc_test.c        # Arayüzsüz test
+```

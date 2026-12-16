@@ -10,7 +10,7 @@ TARGET  := $(BIN_DIR)/fork_gorev
 SRCS := $(wildcard $(SRC_DIR)/*.c)
 OBJS := $(patsubst $(SRC_DIR)/%.c,$(OBJ_DIR)/%.o,$(SRCS))
 
-.PHONY: all run crash clean
+.PHONY: all run crash clean gui gui-run gui-test
 
 all: $(TARGET)
 
@@ -32,3 +32,29 @@ crash: $(TARGET)
 
 clean:
 	rm -rf $(OBJ_DIR) $(BIN_DIR)
+
+# ------------------------------------------------------------------
+# Hesap makinesi arayuzu (GTK3)
+#   Gereken paket:  sudo apt install libgtk-3-dev pkg-config
+# ------------------------------------------------------------------
+GUI_DIR    := gui
+GUI_CFLAGS := -Wall -Wextra -std=gnu11 -O2 -I$(GUI_DIR)/include
+GUI_CORE   := $(GUI_DIR)/src/calc_ops.c $(GUI_DIR)/src/calc_worker.c
+GUI_HDRS   := $(wildcard $(GUI_DIR)/include/*.h)
+GUI_TARGET := $(BIN_DIR)/hesap_makinesi
+GUI_TEST   := $(BIN_DIR)/calc_test
+
+gui: $(GUI_TARGET)
+
+$(GUI_TARGET): $(GUI_CORE) $(GUI_DIR)/src/calc_gui.c $(GUI_HDRS) | $(BIN_DIR)
+	$(CC) $(GUI_CFLAGS) `pkg-config --cflags gtk+-3.0` $(GUI_CORE) $(GUI_DIR)/src/calc_gui.c -o $@ `pkg-config --libs gtk+-3.0` -lm
+
+gui-run: $(GUI_TARGET)
+	./$(GUI_TARGET)
+
+# Arayuz olmadan cekirdek testi (GTK gerekmez)
+$(GUI_TEST): $(GUI_CORE) $(GUI_DIR)/test/calc_test.c $(GUI_HDRS) | $(BIN_DIR)
+	$(CC) $(GUI_CFLAGS) $(GUI_CORE) $(GUI_DIR)/test/calc_test.c -o $@ -lm
+
+gui-test: $(GUI_TEST)
+	./$(GUI_TEST)
