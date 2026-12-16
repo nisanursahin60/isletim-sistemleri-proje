@@ -57,16 +57,16 @@ static void run_child(int task_id, int write_fd, int should_crash)
     memset(&r, 0, sizeof(r));
     r.task_id = task_id;
     r.pid     = getpid();
-    snprintf(r.task_name, TASK_NAME_LEN, "%s", TASKS[task_id].name);
+    snprintf(r.task_name, TASK_NAME_LEN, "%s", task_name(task_id));
 
     if (should_crash) {
-        fprintf(stderr, "  [Child %d] '%s' kasitli olarak cokertiliyor (SIGSEGV)...\n",
+        fprintf(stderr, "  [Child %d] '%s' kasıtlı olarak çökertiliyor (SIGSEGV)...\n",
                 (int)r.pid, r.task_name);
         raise(SIGSEGV);
     }
 
     double t0 = now_ms();
-    int rc = TASKS[task_id].fn(&r);
+    int rc = task_run(task_id, &r);
     r.elapsed_ms = now_ms() - t0;
     r.success    = (rc == 0);
 
@@ -117,8 +117,10 @@ int pm_spawn_children(ChildInfo *children, int count, int crash_task)
         close(fds[1]);              /* yazma ucu child'da */
         children[i].pid     = pid;
         children[i].read_fd = fds[0];
-        printf("[Parent] Child olusturuldu -> PID %-6d Gorev #%d: %s\n",
-               (int)pid, i + 1, TASKS[i].name);
+        char input[64];
+        task_input(i, input, sizeof(input));
+        printf("[Parent] Child oluşturuldu -> PID %-6d #%-2d %s  %s\n",
+               (int)pid, i + 1, task_name(i), input);
     }
     return count;
 }
@@ -132,12 +134,12 @@ void pm_collect_results(ChildInfo *children, int count)
         ssize_t n = read_all(c->read_fd, &c->result, sizeof(TaskResult));
         if (n == (ssize_t)sizeof(TaskResult)) {
             c->got_result = 1;
-            printf("[Parent] Pipe'tan sonuc alindi <- PID %-6d %s\n",
-                   (int)c->pid, c->result.task_name);
+            printf("[Parent] Pipe'tan sonuç alındı <- PID %-6d #%-2d %s\n",
+                   (int)c->pid, i + 1, c->result.result);
         } else {
             c->got_result = 0;
-            printf("[Parent] PID %-6d pipe'tan sonuc GELMEDI (okunan %zd bayt)\n",
-                   (int)c->pid, n);
+            printf("[Parent] PID %-6d #%-2d pipe'tan sonuç GELMEDİ (okunan %zd bayt)\n",
+                   (int)c->pid, i + 1, n);
         }
         close(c->read_fd);
         c->read_fd = -1;
@@ -168,12 +170,12 @@ void pm_wait_children(ChildInfo *children, int count)
             if (WIFEXITED(status)) {
                 c->exited    = 1;
                 c->exit_code = WEXITSTATUS(status);
-                printf("[Parent] PID %-6d sonlandi: normal cikis, kod=%d\n",
+                printf("[Parent] PID %-6d sonlandı: normal çıkış, kod=%d\n",
                        (int)pid, c->exit_code);
             } else if (WIFSIGNALED(status)) {
                 c->signaled    = 1;
                 c->term_signal = WTERMSIG(status);
-                printf("[Parent] PID %-6d sonlandi: SINYAL %d (%s)\n",
+                printf("[Parent] PID %-6d sonlandı: SİNYAL %d (%s)\n",
                        (int)pid, c->term_signal, strsignal(c->term_signal));
             }
             remaining--;

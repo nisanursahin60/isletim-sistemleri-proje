@@ -7,27 +7,35 @@ bir Child Process oluşturur. Child'lar görevlerini bağımsız olarak çalış
 sonucu pipe üzerinden Parent'a gönderir. Parent tüm sonuçları toplar,
 `waitpid()` ile child'ların sonlanma durumlarını takip eder ve rapor üretir.
 
-## Görevler (5 Child)
+## Görevler (10 Child)
 
-| # | Görev | Açıklama |
-|---|-------|----------|
-| 1 | Faktöriyel | 20! |
-| 2 | Fibonacci | F(90), iteratif |
-| 3 | Asal Sayım | Eratosthenes eleği ile 2.000.000'a kadar |
-| 4 | Pi Hesabı | Leibniz serisi, 50 milyon terim |
-| 5 | Matris Çarpımı | 300x300 matris, sonuç matrisinin izi |
+Terminal programı (`make run`) ve arayüz ("Tüm işlemleri paralel çalıştır") aynı
+10 işlemi, aynı kodla (`gui/src/calc_ops.c`) çalıştırır.
+
+| # | İşlem | Girdi | Beklenen sonuç |
+|---|-------|-------|----------------|
+| 1 | Toplama | 12 + 30 | 42 |
+| 2 | Çıkarma | 100 - 58 | 42 |
+| 3 | Çarpma | 123 × 456 | 56088 |
+| 4 | Bölme | 22 ÷ 7 | 3.142857143 |
+| 5 | Üs alma | 2 ^ 32 | 4294967296 |
+| 6 | Faktöriyel | 20! | 2432902008176640000 |
+| 7 | Fibonacci | F(90) | 2880067194370816120 |
+| 8 | Asal sayı say | [2, 10000000] | 664579 asal sayı |
+| 9 | EBOB / EKOK | (84, 36) | EBOB = 12, EKOK = 252 |
+| 10 | Pi tahmini | 300000000 terim | 3.14159265... |
 
 ## Proje Yapısı
 
 ```
 include/
   common.h            Pipe mesajı (TaskResult) + ChildInfo yapıları
-  tasks.h             Görev prototipleri + görev tablosu
+  tasks.h             Görev tablosu (10 işlem)
   process_manager.h   fork / pipe / waitpid arayüzü
   report.h            Raporlama arayüzü
 src/
   main.c              Parent akışı
-  tasks.c             5 hesaplama görevi
+  tasks.c             10 görev (hesaplamalar gui/src/calc_ops.c'de)
   process_manager.c   Child oluşturma, pipe okuma/yazma, sonlanma takibi
   report.c            Sonuç tablosu + sonlanma durumları + özet
 .vscode/              Ctrl+Shift+B derleme, F5 debug
@@ -46,7 +54,7 @@ sudo apt install build-essential gdb git
 ```bash
 make          # derle
 make run      # normal çalıştır
-make crash    # 3. görevin child'ı SIGSEGV ile çöker (sonlanma takibi demosu)
+make crash    # 8. görevin (Asal sayı) child'ı SIGSEGV ile çöker (sonlanma takibi demosu)
 make clean    # temizle
 ```
 

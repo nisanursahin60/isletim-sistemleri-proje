@@ -2,7 +2,7 @@
     "configurations": [
         {
             "name": "Linux",
-            "includePath": ["${workspaceFolder}/include"],
+            "includePath": ["${workspaceFolder}/include", "${workspaceFolder}/gui/include"],
             "compilerPath": "/usr/bin/gcc",
             "cStandard": "gnu11",
             "intelliSenseMode": "linux-gcc-x64"

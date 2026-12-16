@@ -1,5 +1,5 @@
 CC      := gcc
-CFLAGS  := -Wall -Wextra -std=gnu11 -g -O2 -Iinclude
+CFLAGS  := -Wall -Wextra -std=gnu11 -g -O2 -Iinclude -Igui/include
 LDFLAGS := -lm
 
 SRC_DIR := src
@@ -7,8 +7,10 @@ OBJ_DIR := build
 BIN_DIR := bin
 TARGET  := $(BIN_DIR)/fork_gorev
 
-SRCS := $(wildcard $(SRC_DIR)/*.c)
-OBJS := $(patsubst $(SRC_DIR)/%.c,$(OBJ_DIR)/%.o,$(SRCS))
+# Terminal programi, hesaplamalar icin arayuzle ayni calc_ops.c'yi kullanir
+SRCS := $(wildcard $(SRC_DIR)/*.c) gui/src/calc_ops.c
+OBJS := $(addprefix $(OBJ_DIR)/,$(notdir $(SRCS:.c=.o)))
+vpath %.c $(SRC_DIR) gui/src
 
 .PHONY: all run crash clean gui gui-run gui-test
 
@@ -17,7 +19,7 @@ all: $(TARGET)
 $(TARGET): $(OBJS) | $(BIN_DIR)
 	$(CC) $(OBJS) -o $@ $(LDFLAGS)
 
-$(OBJ_DIR)/%.o: $(SRC_DIR)/%.c $(wildcard include/*.h) | $(OBJ_DIR)
+$(OBJ_DIR)/%.o: %.c $(wildcard include/*.h gui/include/*.h) | $(OBJ_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(OBJ_DIR) $(BIN_DIR):
@@ -26,9 +28,9 @@ $(OBJ_DIR) $(BIN_DIR):
 run: $(TARGET)
 	./$(TARGET)
 
-# 3. gorevin child'i SIGSEGV ile coker -> sonlanma takibini gosterir
+# 8. gorevin (Asal sayi) child'i SIGSEGV ile coker -> sonlanma takibini gosterir
 crash: $(TARGET)
-	./$(TARGET) --crash 3
+	./$(TARGET) --crash 8
 
 clean:
 	rm -rf $(OBJ_DIR) $(BIN_DIR)

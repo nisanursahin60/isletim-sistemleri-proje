@@ -1,23 +1,30 @@
 #ifndef TASKS_H
 #define TASKS_H
 
+/*
+ * tasks.h
+ * Terminal programinin gorev tablosu. Hesaplamalarin kendisi
+ * gui/src/calc_ops.c icindedir; boylece terminal programi ve
+ * arayuz ayni 10 islemi ayni kodla yapar.
+ */
+
+#include <stddef.h>
 #include "common.h"
 
-/* Her görev sonucu out->result alanına yazar. 0: başarılı, !=0: hata */
-typedef int (*task_fn)(TaskResult *out);
-
 typedef struct {
-    const char *name;
-    task_fn     fn;
+    int op;         /* CalcOp (calc_ops.h); girdiler CALC_OPS'taki ornek degerler */
 } Task;
-
-int task_factorial(TaskResult *out);   /* 20!                         */
-int task_fibonacci(TaskResult *out);   /* F(90)                       */
-int task_prime_count(TaskResult *out); /* 2.000.000'a kadar asal sayı */
-int task_pi(TaskResult *out);          /* Leibniz serisi ile Pi       */
-int task_matrix(TaskResult *out);      /* 300x300 matris çarpımı      */
 
 extern const Task TASKS[];
 extern const int  TASK_COUNT;
+
+/* Gorevin adi ("Toplama (a + b)" gibi) */
+const char *task_name(int id);
+
+/* Gorevin okunabilir girdisi ("12 + 30" gibi) */
+void task_input(int id, char *out, size_t len);
+
+/* Gorevi calistirir, sonucu out->result'a yazar. 0: basarili, 1: hata */
+int task_run(int id, TaskResult *out);
 
 #endif /* TASKS_H */

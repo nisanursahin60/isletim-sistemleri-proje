@@ -8,7 +8,9 @@
  *
  * Kullanim:
  *   ./bin/fork_gorev               -> normal calisma
- *   ./bin/fork_gorev --crash N     -> N. gorevin child'i kasitli coker (1..5)
+ *   ./bin/fork_gorev --crash N     -> N. gorevin child'i kasitli coker (1..10)
+ *
+ * Gorevler arayuzdeki 10 islemle aynidir (bkz. src/tasks.c).
  */
 #include "common.h"
 #include "tasks.h"
@@ -38,12 +40,12 @@ int main(int argc, char *argv[])
         if (strcmp(argv[i], "--crash") == 0 && i + 1 < argc) {
             int n = atoi(argv[++i]);
             if (n < 1 || n > TASK_COUNT) {
-                fprintf(stderr, "--crash 1..%d arasinda olmali\n", TASK_COUNT);
+                fprintf(stderr, "--crash 1..%d arasında olmalı\n", TASK_COUNT);
                 return EXIT_FAILURE;
             }
             crash_task = n - 1;
         } else {
-            fprintf(stderr, "Kullanim: %s [--crash N]\n", argv[0]);
+            fprintf(stderr, "Kullanım: %s [--crash N]\n", argv[0]);
             return EXIT_FAILURE;
         }
     }
@@ -51,13 +53,13 @@ int main(int argc, char *argv[])
     ChildInfo children[MAX_CHILDREN];
     int count = TASK_COUNT;
 
-    printf("[Parent] PID %d, %d gorev icin child olusturuluyor...\n\n",
+    printf("[Parent] PID %d, %d görev için child oluşturuluyor...\n\n",
            (int)getpid(), count);
 
     double t0 = now_ms();
 
     if (pm_spawn_children(children, count, crash_task) < 0) {
-        fprintf(stderr, "Child olusturma basarisiz.\n");
+        fprintf(stderr, "Child oluşturma başarısız.\n");
         return EXIT_FAILURE;
     }
 
