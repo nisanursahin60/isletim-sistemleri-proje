@@ -1,0 +1,34 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Debug (Parent)",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/bin/fork_gorev",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "MIMode": "gdb",
+            "preLaunchTask": "make",
+            "setupCommands": [
+                { "text": "-enable-pretty-printing", "ignoreFailures": true },
+                { "description": "fork sonrasi parent'ta kal", "text": "-gdb-set follow-fork-mode parent" },
+                { "description": "child'lar serbest calissin", "text": "-gdb-set detach-on-fork on" }
+            ]
+        },
+        {
+            "name": "Debug (Child'i takip et)",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/bin/fork_gorev",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "MIMode": "gdb",
+            "preLaunchTask": "make",
+            "setupCommands": [
+                { "text": "-enable-pretty-printing", "ignoreFailures": true },
+                { "description": "fork sonrasi child'a gec", "text": "-gdb-set follow-fork-mode child" }
+            ]
+        }
+    ]
+}
